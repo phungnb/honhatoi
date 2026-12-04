@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { PointerEvent as RPointerEvent } from "react";
 import { CayPerson, CayRelationship, daMat, dungCay, years } from "@/components/CayNhanh";
 import { apiUrl } from "@/lib/api";
+import { Mien, bacSoVoiMoc, trucHe, xungTrucHe } from "@/lib/danh-xung";
 
 const W = 172; // rộng một khung người: đủ chỗ cho tên 4 chữ ở cỡ chữ lớn
 const H = 150; // cao một khung người: ảnh tròn ở trên, tên và năm ở dưới
@@ -76,6 +77,8 @@ export default function SoDoCay({
   rootId,
   onOpen,
   tieuDe,
+  mocId,
+  mien = "bac",
 }: {
   persons: CayPerson[];
   relationships: CayRelationship[];
@@ -83,6 +86,9 @@ export default function SoDoCay({
   onOpen: (id: string) => void;
   /** Tên dòng họ in trên đầu cuốn thư, ví dụ "Họ Nguyễn tại Đồng Nai". */
   tieuDe?: string | null;
+  /** Người làm mốc: cột Đời hiện bậc so với người này, tổ tiên/con cháu ruột có nhãn danh xưng. */
+  mocId?: string | null;
+  mien?: Mien;
 }) {
   const { byId, children, parents, spouses, roots } = useMemo(
     () => dungCay(persons, relationships, rootId),
@@ -321,6 +327,19 @@ export default function SoDoCay({
     return g && g > 0 ? g : 1;
   })();
 
+  // ---- Mốc xưng hô ----
+  const trucHeMoc = useMemo(
+    () => (mocId && byId.has(mocId) ? trucHe(mocId, parents, children, spouses) : null),
+    [mocId, byId, parents, children, spouses],
+  );
+  // Đời của mốc theo hàng đang vẽ; mốc nằm trong nhánh đang gập thì dùng đời đã ghi.
+  const doiMoc = (() => {
+    if (!mocId || !trucHeMoc) return null;
+    const n = layout.nodes.find((x) => x.id === mocId || x.spouses.includes(mocId));
+    if (n) return doiDau + n.depth;
+    return byId.get(mocId)?.generation ?? null;
+  })();
+
   // ---- Đường nối ----
   const lines: string[] = [];
   for (const n of layout.nodes) {
@@ -364,15 +383,18 @@ export default function SoDoCay({
       .filter(Boolean)
       .join(" · ") || (spouse ?? "");
     const dead = daMat(p);
+    const lech = trucHeMoc?.get(id);
+    const xung = lech === undefined ? null : xungTrucHe(lech, p.gender, mien);
     return (
       <button
         key={id}
         className={`sd-box${p.gender === "female" ? " female" : ""}${dead ? " dead" : ""}${
           spouse ? " spouse" : ""
-        }${ngoai ? " ngoai" : ""}${id === rootId ? " root" : ""}`}
+        }${ngoai ? " ngoai" : ""}${id === rootId ? " root" : ""}${id === mocId ? " moc" : ""}`}
         style={{ left: PAD + x, top: PAD + y, width: W, height: H }}
         onClick={() => open(id)}
       >
+        {xung && <span className="sd-xung">{xung}</span>}
         <span className="sd-anh" aria-hidden>
           {p.avatarUrl ? (
             <img src={anhUrl(p.avatarUrl)} alt="" draggable={false} decoding="async" />
@@ -408,10 +430,15 @@ export default function SoDoCay({
           </header>
           <div className="ct-than">
             {/* Cột "Đời" bên trái, chạy theo khi kéo/phóng dọc, không che khung người. */}
-            <div className="ct-doi" aria-hidden>
+            <div className={`ct-doi${doiMoc !== null ? " co-moc" : ""}`} aria-hidden>
               {Array.from({ length: layout.maxDepth + 1 }, (_, d) => (
                 <span key={d} style={{ top: t.y + (PAD + d * (H + GAP_Y) + H / 2) * t.s }}>
                   Đời {doiDau + d}
+                  {doiMoc !== null && (
+                    <small className={doiDau + d === doiMoc ? "la-moc" : undefined}>
+                      {bacSoVoiMoc(doiDau + d - doiMoc, mien)}
+                    </small>
+                  )}
                 </span>
               ))}
             </div>
