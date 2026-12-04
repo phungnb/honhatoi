@@ -8,7 +8,7 @@
  * nhập, chỉ xem.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { del, get, put } from "@/lib/api";
 import { useLineages } from "@/lib/lineage";
@@ -16,7 +16,8 @@ import { canManageLineage, roleLabel } from "@/lib/roles";
 import BieuTuong from "@/components/BieuTuong";
 import HoSoNguoi from "@/components/HoSoNguoi";
 import GioSapToi from "@/components/GioSapToi";
-import CayNhanh, { CayRelationship, daMat } from "@/components/CayNhanh";
+import CayNhanh, { CayRelationship, daMat, dungCay } from "@/components/CayNhanh";
+import { bacSoVoiMoc, trucHe, xungTrucHe } from "@/lib/danh-xung";
 import SoDoCay from "@/components/SoDoCay";
 
 interface TreePerson {
@@ -194,6 +195,35 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
   const [kinshipBusy, setKinshipBusy] = useState(false);
   const [mien, setMien] = useState<"bac" | "nam">("bac");
   useEffect(() => setMien(readMien()), []);
+  const [mocId, setMocId] = useState("");
+  const mocKey = lineage ? `hnt_moc_${lineage.id}` : null;
+  useEffect(() => {
+    if (!mocKey) return;
+    try {
+      setMocId(localStorage.getItem(mocKey) ?? "");
+    } catch {
+      setMocId("");
+    }
+  }, [mocKey]);
+  function chonMoc(id: string) {
+    setMocId(id);
+    try {
+      if (mocKey) {
+        if (id) localStorage.setItem(mocKey, id);
+        else localStorage.removeItem(mocKey);
+      }
+    } catch {
+      /* không lưu được thì thôi */
+    }
+  }
+  function chonMien(v: "bac" | "nam") {
+    setMien(v);
+    try {
+      localStorage.setItem("hnt_mien", v);
+    } catch {
+      /* không lưu được thì thôi */
+    }
+  }
 
   useEffect(() => {
     if (!demo) return;
@@ -228,6 +258,12 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
       .catch((e) => setError(e instanceof Error ? e.message : "lỗi không xác định"))
       .finally(() => setLoading(false));
   }, [lineage, demo, member.loading]);
+
+  const trucHeMoc = useMemo(() => {
+    if (!mocId || !persons.some((p) => p.id === mocId)) return null;
+    const { parents, children, spouses } = dungCay(persons, relationships, rootId);
+    return trucHe(mocId, parents, children, spouses);
+  }, [mocId, persons, relationships, rootId]);
 
   async function lookupKinship(region: "bac" | "nam" = mien) {
     if (!fromId || !toId || !lineage) return;
@@ -281,6 +317,7 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
       </>
     );
 
+  const moc = persons.find((p) => p.id === mocId) ?? null;
   const q = search.trim().toLowerCase();
   const filtered = persons.filter(
     (p) =>
@@ -355,6 +392,34 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
           Theo đời
         </button>
       </div>
+      {persons.length > 1 && (
+        <div className="moc-xung">
+          <label className="muted-text">
+            Xem danh xưng các đời so với
+            <select className="field" value={moc ? mocId : ""} onChange={(e) => chonMoc(e.target.value)}>
+              <option value="">— Chọn người làm mốc —</option>
+              {byName.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.fullName}
+                  {p.generation ? ` (đời ${p.generation})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          {moc && (
+            <label className="muted-text">
+              Cách gọi
+              <select className="field" value={mien} onChange={(e) => chonMien(e.target.value === "nam" ? "nam" : "bac")}>
+                <option value="bac">Miền Bắc</option>
+                <option value="nam">Miền Nam</option>
+              </select>
+            </label>
+          )}
+          <Link className="ghost-btn" href="/app/danh-xung">
+            Các đời gọi là gì?
+          </Link>
+        </div>
+      )}
       <label className="searchbar" style={{ marginBottom: 12 }}>
         <BieuTuong ten="tim" size={18} />
         <input
@@ -379,7 +444,15 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
         </p>
       ) : view === "sodo" && !q ? (
         <div className="section-gap">
-          <SoDoCay persons={persons} relationships={relationships} rootId={rootId} onOpen={setOpenId} tieuDe={lineage?.name} />
+          <SoDoCay
+            persons={persons}
+            relationships={relationships}
+            rootId={rootId}
+            onOpen={setOpenId}
+            tieuDe={lineage?.name}
+            mocId={moc ? mocId : null}
+            mien={mien}
+          />
         </div>
       ) : view === "cay" && !q ? (
         <div className="card section-gap">
@@ -388,7 +461,15 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
       ) : (
         generations.map((g) => (
           <section key={g ?? "x"} className="section-gap">
-            <h2 className="card-title">{g === null ? "Chưa rõ đời" : `Đời thứ ${g}`}</h2>
+            <h2 className="card-title">
+              {g === null ? "Chưa rõ đời" : `Đời thứ ${g}`}
+              {g !== null && moc?.generation ? (
+                <span className="muted-text" style={{ fontWeight: 400 }}>
+                  {" "}
+                  · {g === moc.generation ? "ngang mốc" : `bậc ${bacSoVoiMoc(g - moc.generation, mien).toLowerCase()}`}
+                </span>
+              ) : null}
+            </h2>
             <div className="list">
               {filtered
                 .filter((p) => (p.generation ?? null) === g)
@@ -412,6 +493,9 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
                           .join(" · ") || "—"}
                       </span>
                     </span>
+                    {trucHeMoc?.has(p.id) && (
+                      <span className="badge">{xungTrucHe(trucHeMoc.get(p.id) as number, p.gender, mien)}</span>
+                    )}
                     {daMat(p) && <span className="badge warm">Đã mất</span>}
                   </button>
                 ))}
@@ -462,12 +546,7 @@ export default function GiaPha({ demo = false }: { demo?: boolean }) {
                 value={mien}
                 onChange={(e) => {
                   const v = e.target.value === "nam" ? "nam" : "bac";
-                  setMien(v);
-                  try {
-                    localStorage.setItem("hnt_mien", v);
-                  } catch {
-                    /* không lưu được thì thôi */
-                  }
+                  chonMien(v);
                   if (kinship) void lookupKinship(v);
                 }}
               >
